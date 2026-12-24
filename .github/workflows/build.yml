@@ -1,0 +1,41 @@
+name: build
+on:
+  push:
+    branches: ['experimental/**']
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: unzip -o stage3.zip -d src
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Fetch and convert model
+        run: |
+          pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install ultralytics==8.3.200 onnx==1.18.0
+          curl -fL -o best.pt https://huggingface.co/SudhishNeel/clash-royale-detector/resolve/main/v8/best.pt
+          mkdir -p src/app/src/main/assets
+          python - <<'PY'
+          from ultralytics import YOLO
+          import shutil
+          m = YOLO('best.pt')
+          names = [m.names[i] for i in range(len(m.names))]
+          out = m.export(format='onnx', imgsz=[800, 512], opset=17, simplify=False)
+          shutil.copy(out, 'src/app/src/main/assets/model.onnx')
+          open('src/app/src/main/assets/labels.txt', 'w').write('\n'.join(names))
+          print(len(names), 'classes')
+          PY
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - run: gradle -p src :core:trackerTest :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clash-test-apk
+          path: src/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
